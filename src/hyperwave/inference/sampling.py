@@ -17,13 +17,16 @@ from .priors import wrapper_for_eryn, wrapper_for_pocomc
 try:
     import pocomc as pc
 except ImportError:
-    warnings.warn("POCOMC is not installed. Please install it to use the POCOMC sampler.", ImportWarning)
+    warnings.warn(
+        "POCOMC is not installed. Please install it to use the POCOMC sampler.", ImportWarning
+    )
     pc = None
+
 
 class LVKinference:
     """
     A unified inference runner supporting both Eryn and POCOMC samplers.
-    
+
     Attributes
     ----------
     loglikelihood : Callable
@@ -48,7 +51,7 @@ class LVKinference:
         noise_priors: Dict[str, bilby.prior.Prior],
         common_params: Dict,
         sampler_kwargs: Optional[Dict] = None,
-        periodic: Optional[list] = None
+        periodic: Optional[list] = None,
     ):
         self.loglikelihood = loglikelihood
         self.sampler_name = sampler_name.lower()
@@ -62,7 +65,7 @@ class LVKinference:
     def _prepare_priors(self):
         """Construct full Bilby prior dictionary with user and noise parameters."""
         self.priors = bilby.core.prior.PriorDict(self.user_priors)
-        if self.common["like"] not in ['gauss']:
+        if self.common["like"] not in ["gauss"]:
             self.priors.update(self.noise_priors)
         self.ndims = len(self.priors)
         # Normalize `self.periodic` to be a list of integer indices.
@@ -74,18 +77,23 @@ class LVKinference:
                 try:
                     self.periodic = [name_list.index(p) for p in self.periodic]
                 except ValueError as exc:
-                    raise ValueError(f"One or more periodic parameter names not found in priors: {self.periodic}") from exc
+                    raise ValueError(
+                        f"One or more periodic parameter names not found in priors: {self.periodic}"
+                    ) from exc
             # Otherwise ensure they are ints
             else:
                 self.periodic = [int(p) for p in self.periodic]
 
     def _prepare_eryn_priors(self):
-        priors_in = {i: wrapper_for_eryn(self.priors[key], str(key)) for i, key in enumerate(self.priors.keys())}
+        priors_in = {
+            i: wrapper_for_eryn(self.priors[key], str(key))
+            for i, key in enumerate(self.priors.keys())
+        }
         priors = ProbDistContainer(priors_in)
         return priors
-    
+
     def _prepare_pocomc_priors(self):
-        return pc.Prior([wrapper_for_pocomc(self.priors[key], key) for key in self.priors])        
+        return pc.Prior([wrapper_for_pocomc(self.priors[key], key) for key in self.priors])
 
     def run(self):
         """Dispatch the sampler execution based on the chosen method."""
@@ -108,8 +116,10 @@ class LVKinference:
             if not hasattr(prior, "maximum"):
                 raise ValueError(f"Periodic prior {prior.name} has no maximum")
             periodic["model_0"][idx] = prior.maximum
-        
-        nwalkers = self.kwargs.get("nwalkers", 2* self.ndims)  # Default to 2 * ndims if not specified
+
+        nwalkers = self.kwargs.get(
+            "nwalkers", 2 * self.ndims
+        )  # Default to 2 * ndims if not specified
         ntemps = self.kwargs.get("ntemps", 5)
         burn = self.kwargs.get("burn", 100)
         nsteps = self.kwargs.get("nsteps", 200)
@@ -127,7 +137,9 @@ class LVKinference:
         tmp = self.eryn_priors.rvs(size=nwalkers * ntemps)
         coords = tmp.reshape((ntemps, nwalkers, self.ndims))
 
-        logl = self.loglikelihood(coords.reshape(ntemps * nwalkers, self.ndims)).reshape(ntemps, nwalkers)
+        logl = self.loglikelihood(coords.reshape(ntemps * nwalkers, self.ndims)).reshape(
+            ntemps, nwalkers
+        )
         state = State(coords[:, :, np.newaxis, :], log_like=logl)
 
         # Ensure the chains directory exists
@@ -155,36 +167,46 @@ class LVKinference:
         print("> Running Eryn MCMC...")
         sampler.run_mcmc(state, nsteps, burn=burn, progress=True, thin_by=thin)
         print(f"> Eryn sampling finished. Output at: {backend.filename}")
-    
+
     def get_samples(self, thin=2):
         """Load the samples from the Eryn backend."""
         if self.sampler_name == "eryn":
-            print(f"Loading samples from {self.common['save_dir']}/chains/{self.common['TAG']}_eryn.h5")
+            print(
+                f"Loading samples from {self.common['save_dir']}/chains/{self.common['TAG']}_eryn.h5"
+            )
             # Ensure the chains directory exists
-            if not os.path.exists(self.common["save_dir"] + f"/chains/{self.common['TAG']}_eryn.h5"):
-                raise FileNotFoundError(f"File {self.common['save_dir']}/chains/{self.common['TAG']}_eryn.h5 does not exist.")
+            if not os.path.exists(
+                self.common["save_dir"] + f"/chains/{self.common['TAG']}_eryn.h5"
+            ):
+                raise FileNotFoundError(
+                    f"File {self.common['save_dir']}/chains/{self.common['TAG']}_eryn.h5 does not exist."
+                )
             backend = HDFBackend(self.common["save_dir"] + f"/chains/{self.common['TAG']}_eryn.h5")
-            samples = self.get_clean_chain(backend.get_chain(thin=thin)['model_0'], self.ndims)
+            samples = self.get_clean_chain(backend.get_chain(thin=thin)["model_0"], self.ndims)
             return samples
         elif self.sampler_name == "pocomc":
-            print(f"Loading samples from {self.common['save_dir']}/chains/POCO_{self.common['TAG']}_pocomc.pkl")
+            print(
+                f"Loading samples from {self.common['save_dir']}/chains/POCO_{self.common['TAG']}_pocomc.pkl"
+            )
             out_file = f"{self.common['save_dir']}/chains/POCO_{self.common['TAG']}_pocomc.pkl"
             if not os.path.exists(out_file):
                 raise FileNotFoundError(f"File {out_file} does not exist.")
             with open(out_file, "rb") as f:
                 data = pickle.load(f)
-            samples = data['samples']
+            samples = data["samples"]
             return samples
         else:
             raise ValueError("Unsupported sampler. Choose 'eryn' or 'pocomc'.")
-    
+
     def get_clean_chain(self, coords, ndim, temp=0):
-        """ A silly function to get the clean parameter chains out from Eryn. 
-            In the future it will not be needed.
+        """A silly function to get the clean parameter chains out from Eryn.
+        In the future it will not be needed.
         """
-        naninds    = np.logical_not(np.isnan(coords[:, temp, :, :, 0].flatten()))
+        naninds = np.logical_not(np.isnan(coords[:, temp, :, :, 0].flatten()))
         print(np.sum(naninds))
-        samples_in = np.zeros((coords[:, temp, :, :, 0].flatten()[naninds].shape[0], ndim))  # init the chains to plot
+        samples_in = np.zeros(
+            (coords[:, temp, :, :, 0].flatten()[naninds].shape[0], ndim)
+        )  # init the chains to plot
         # get the samples to plot
         for d in range(ndim):
             givenparam = coords[:, temp, :, :, d].flatten()
@@ -213,7 +235,10 @@ class LVKinference:
             if hasattr(pr, "minimum") and hasattr(pr, "maximum"):
                 bounds[str(key)] = (float(pr.minimum), float(pr.maximum))
         return Result(
-            samples, names, injection=injection, sampler=self.sampler_name,
+            samples,
+            names,
+            injection=injection,
+            sampler=self.sampler_name,
             priors=bounds or None,
             metadata={"tag": self.common.get("TAG"), "ndim": int(self.ndims)},
         )
@@ -223,8 +248,8 @@ class LVKinference:
         # POCOMC import
         prior = self._prepare_pocomc_priors()
         n_total = self.kwargs.get("n_total", 50000)
-        n_effective = self.kwargs.get("n_effective", 12000) # 2000
-        n_active = self.kwargs.get("n_active", 400) #1000
+        n_effective = self.kwargs.get("n_effective", 12000)  # 2000
+        n_active = self.kwargs.get("n_active", 400)  # 1000
 
         sampler = pc.Sampler(
             likelihood=self.loglikelihood,
@@ -233,7 +258,7 @@ class LVKinference:
             n_active=n_active,
             vectorize=True,
             periodic=self.periodic,
-            n_steps=max(10, int(0.7 * self.ndims)), #n_steps=self.ndims
+            n_steps=max(10, int(0.7 * self.ndims)),  # n_steps=self.ndims
         )
 
         print("> Running POCOMC sampling...")
@@ -242,15 +267,16 @@ class LVKinference:
 
         out_file = f"{self.common['save_dir']}/chains/POCO_{self.common['TAG']}_pocomc.pkl"
         with open(out_file, "wb") as f:
-            pickle.dump({'samples': samples, 'logl': logl, 'logp': logp}, f)
+            pickle.dump({"samples": samples, "logl": logl, "logp": logp}, f)
 
         print(f"> POCOMC sampling finished. Output at: {out_file}")
+
 
 class DataInference:
     """
     A simplified inference runner for data analysis using only noise priors
     supporting both Eryn and POCOMC samplers.
-    
+
     Attributes
     ----------
     loglikelihood : Callable
@@ -262,6 +288,7 @@ class DataInference:
     sampler_kwargs : dict
         Additional keyword arguments specific to the sampler.
     """
+
     def __init__(
         self,
         loglikelihood: Callable,
@@ -272,7 +299,6 @@ class DataInference:
         periodic: Optional[list] = None,
         workers: int = 32,
     ):
-
         self.loglikelihood = loglikelihood
         self.noise_priors = noise_priors
         self.common = common_params
@@ -287,20 +313,27 @@ class DataInference:
         self.workers = int(workers) if workers is not None else 32
         self.ndims = len(self.noise_priors)
         self.eryn_priors = self._prepare_eryn_priors()
-        
+
         # Prepare POCOMC priors on demand
         if self.sampler_name == "pocomc":
             if pc is None:
-                raise ImportError("POCOMC is not installed. Please install it to use the POCOMC sampler.")
+                raise ImportError(
+                    "POCOMC is not installed. Please install it to use the POCOMC sampler."
+                )
             self.poco_priors = self._prepare_pocomc_priors()
 
     def _prepare_eryn_priors(self):
-        priors_in = {i: wrapper_for_eryn(self.noise_priors[key], str(key)) for i, key in enumerate(self.noise_priors.keys())}
+        priors_in = {
+            i: wrapper_for_eryn(self.noise_priors[key], str(key))
+            for i, key in enumerate(self.noise_priors.keys())
+        }
         priors = ProbDistContainer(priors_in)
         return priors
-    
+
     def _prepare_pocomc_priors(self):
-        return pc.Prior([wrapper_for_pocomc(self.noise_priors[key], key) for key in self.noise_priors])        
+        return pc.Prior(
+            [wrapper_for_pocomc(self.noise_priors[key], key) for key in self.noise_priors]
+        )
 
     def run(self):
         """Dispatch the sampler execution based on the chosen method."""
@@ -313,7 +346,9 @@ class DataInference:
 
     def _run_eryn(self):
         """Run inference using the Eryn sampler."""
-        nwalkers = self.kwargs.get("nwalkers", 2* self.ndims)  # Default to 2 * ndims if not specified
+        nwalkers = self.kwargs.get(
+            "nwalkers", 2 * self.ndims
+        )  # Default to 2 * ndims if not specified
         ntemps = self.kwargs.get("ntemps", 5)
         burn = self.kwargs.get("burn", 1000)
         nsteps = self.kwargs.get("nsteps", 2000)
@@ -327,7 +362,9 @@ class DataInference:
         tmp = self.eryn_priors.rvs(size=nwalkers * ntemps)
         coords = tmp.reshape((ntemps, nwalkers, self.ndims))
 
-        logl = self.loglikelihood(coords.reshape(ntemps * nwalkers, self.ndims)).reshape(ntemps, nwalkers)
+        logl = self.loglikelihood(coords.reshape(ntemps * nwalkers, self.ndims)).reshape(
+            ntemps, nwalkers
+        )
         state = State(coords[:, :, np.newaxis, :], log_like=logl)
         # Ensure the chains directory exists
         chains_dir = os.path.join(self.common["save_dir"], "chains")
@@ -346,42 +383,52 @@ class DataInference:
             self.eryn_priors,
             tempering_kwargs=dict(betas=np.linspace(1.0, 0.0, ntemps), stop_adaptation=burn),
             vectorize=True,
-            backend=backend
+            backend=backend,
         )
 
         print("> Running Eryn MCMC...")
         sampler.run_mcmc(state, nsteps, burn=burn, progress=True, thin_by=thin)
         print(f"> Eryn sampling finished. Output at: {backend.filename}")
-    
+
     def get_samples(self, thin=2):
         """Load the samples from the sampler backend."""
         if self.sampler_name == "eryn":
-            print(f"Loading samples from {self.common['save_dir']}/chains/{self.common['TAG']}_eryn.h5")
+            print(
+                f"Loading samples from {self.common['save_dir']}/chains/{self.common['TAG']}_eryn.h5"
+            )
             # Ensure the chains directory exists
-            if not os.path.exists(self.common["save_dir"] + f"/chains/{self.common['TAG']}_eryn.h5"):
-                raise FileNotFoundError(f"File {self.common['save_dir']}/chains/{self.common['TAG']}_eryn.h5 does not exist.")
+            if not os.path.exists(
+                self.common["save_dir"] + f"/chains/{self.common['TAG']}_eryn.h5"
+            ):
+                raise FileNotFoundError(
+                    f"File {self.common['save_dir']}/chains/{self.common['TAG']}_eryn.h5 does not exist."
+                )
             backend = HDFBackend(self.common["save_dir"] + f"/chains/{self.common['TAG']}_eryn.h5")
-            samples = self.get_clean_chain(backend.get_chain(thin=thin)['model_0'], self.ndims)
+            samples = self.get_clean_chain(backend.get_chain(thin=thin)["model_0"], self.ndims)
             return samples
         elif self.sampler_name == "pocomc":
-            print(f"Loading samples from {self.common['save_dir']}/chains/POCO_{self.common['TAG']}_pocomc.pkl")
+            print(
+                f"Loading samples from {self.common['save_dir']}/chains/POCO_{self.common['TAG']}_pocomc.pkl"
+            )
             out_file = f"{self.common['save_dir']}/chains/POCO_{self.common['TAG']}_pocomc.pkl"
             if not os.path.exists(out_file):
                 raise FileNotFoundError(f"File {out_file} does not exist.")
             with open(out_file, "rb") as f:
                 data = pickle.load(f)
-            samples = data['samples']
+            samples = data["samples"]
             return samples
         else:
             raise ValueError("Unsupported sampler. Choose 'eryn' or 'pocomc'.")
-    
+
     def get_clean_chain(self, coords, ndim, temp=0):
-        """ A silly function to get the clean parameter chains out from Eryn. 
-            In the future it will not be needed.
+        """A silly function to get the clean parameter chains out from Eryn.
+        In the future it will not be needed.
         """
-        naninds    = np.logical_not(np.isnan(coords[:, temp, :, :, 0].flatten()))
+        naninds = np.logical_not(np.isnan(coords[:, temp, :, :, 0].flatten()))
         print(np.sum(naninds))
-        samples_in = np.zeros((coords[:, temp, :, :, 0].flatten()[naninds].shape[0], ndim))  # init the chains to plot
+        samples_in = np.zeros(
+            (coords[:, temp, :, :, 0].flatten()[naninds].shape[0], ndim)
+        )  # init the chains to plot
         # get the samples to plot
         for d in range(ndim):
             givenparam = coords[:, temp, :, :, d].flatten()
@@ -393,9 +440,11 @@ class DataInference:
     def _run_pocomc(self):
         """Run inference using the POCOMC sampler."""
         if pc is None:
-            raise ImportError("POCOMC is not installed. Please install it to use the POCOMC sampler.")
+            raise ImportError(
+                "POCOMC is not installed. Please install it to use the POCOMC sampler."
+            )
 
-        prior = getattr(self, 'poco_priors', None)
+        prior = getattr(self, "poco_priors", None)
         if prior is None:
             prior = self._prepare_pocomc_priors()
 
@@ -437,7 +486,9 @@ class DataInference:
                 )
             except TypeError:
                 # Final fallback: run without pool/workers, optionally set num_jobs on the likelihood object
-                if hasattr(self.loglikelihood, "__self__") and hasattr(self.loglikelihood.__self__, "num_jobs"):
+                if hasattr(self.loglikelihood, "__self__") and hasattr(
+                    self.loglikelihood.__self__, "num_jobs"
+                ):
                     try:
                         self.loglikelihood.__self__.num_jobs = self.workers
                     except Exception:
@@ -469,8 +520,9 @@ class DataInference:
         os.makedirs(chains_dir, exist_ok=True)
         out_file = f"{self.common['save_dir']}/chains/POCO_{self.common['TAG']}_pocomc.pkl"
         with open(out_file, "wb") as f:
-            pickle.dump({'samples': samples, 'logl': logl, 'logp': logp}, f)
+            pickle.dump({"samples": samples, "logl": logl, "logp": logp}, f)
 
         print(f"> POCOMC sampling finished. Output at: {out_file}")
+
 
 # TODO: ADD evidence calculation methods for both samplers
