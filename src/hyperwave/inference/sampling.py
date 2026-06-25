@@ -12,6 +12,7 @@ from eryn.prior import ProbDistContainer
 from eryn.state import State
 
 # imports for Eryn
+from .chains import clean_eryn_chain
 from .priors import wrapper_for_eryn, wrapper_for_pocomc
 
 try:
@@ -23,7 +24,54 @@ except ImportError:
     pc = None
 
 
-class LVKinference:
+class _ErynSamplesMixin:
+    """Shared chain-loading/cleaning for the Eryn/pocoMC runners.
+
+    :class:`LVKinference` and :class:`DataInference` read chains from the same
+    on-disk layout (``{save_dir}/chains/{TAG}_eryn.h5`` or
+    ``POCO_{TAG}_pocomc.pkl``) and clean them identically, so the machinery
+    lives here once. The NaN-cleaning itself is :func:`clean_eryn_chain`, kept
+    in :mod:`hyperwave.inference.chains` so it (and its tests) need only NumPy.
+    """
+
+    # Provided by the concrete subclass __init__ (LVKinference / DataInference).
+    common: Dict
+    sampler_name: str
+    ndims: int
+
+    def _eryn_backend_file(self):
+        return os.path.join(self.common["save_dir"], "chains", f"{self.common['TAG']}_eryn.h5")
+
+    def _pocomc_out_file(self):
+        return os.path.join(
+            self.common["save_dir"], "chains", f"POCO_{self.common['TAG']}_pocomc.pkl"
+        )
+
+    def get_clean_chain(self, coords, ndim, temp=0):
+        """Flatten an Eryn chain and drop NaN rows (see :func:`clean_eryn_chain`)."""
+        return clean_eryn_chain(coords, ndim, temp=temp)
+
+    def get_samples(self, thin=2):
+        """Load posterior samples from the sampler backend (Eryn or pocoMC)."""
+        if self.sampler_name == "eryn":
+            path = self._eryn_backend_file()
+            print(f"Loading samples from {path}")
+            if not os.path.exists(path):
+                raise FileNotFoundError(f"File {path} does not exist.")
+            backend = HDFBackend(path)
+            return self.get_clean_chain(backend.get_chain(thin=thin)["model_0"], self.ndims)
+        if self.sampler_name == "pocomc":
+            path = self._pocomc_out_file()
+            print(f"Loading samples from {path}")
+            if not os.path.exists(path):
+                raise FileNotFoundError(f"File {path} does not exist.")
+            with open(path, "rb") as f:
+                data = pickle.load(f)
+            return data["samples"]
+        raise ValueError("Unsupported sampler. Choose 'eryn' or 'pocomc'.")
+
+
+class LVKinference(_ErynSamplesMixin):
     """
     A unified inference runner supporting both Eryn and POCOMC samplers.
 
@@ -168,53 +216,6 @@ class LVKinference:
         sampler.run_mcmc(state, nsteps, burn=burn, progress=True, thin_by=thin)
         print(f"> Eryn sampling finished. Output at: {backend.filename}")
 
-    def get_samples(self, thin=2):
-        """Load the samples from the Eryn backend."""
-        if self.sampler_name == "eryn":
-            print(
-                f"Loading samples from {self.common['save_dir']}/chains/{self.common['TAG']}_eryn.h5"
-            )
-            # Ensure the chains directory exists
-            if not os.path.exists(
-                self.common["save_dir"] + f"/chains/{self.common['TAG']}_eryn.h5"
-            ):
-                raise FileNotFoundError(
-                    f"File {self.common['save_dir']}/chains/{self.common['TAG']}_eryn.h5 does not exist."
-                )
-            backend = HDFBackend(self.common["save_dir"] + f"/chains/{self.common['TAG']}_eryn.h5")
-            samples = self.get_clean_chain(backend.get_chain(thin=thin)["model_0"], self.ndims)
-            return samples
-        elif self.sampler_name == "pocomc":
-            print(
-                f"Loading samples from {self.common['save_dir']}/chains/POCO_{self.common['TAG']}_pocomc.pkl"
-            )
-            out_file = f"{self.common['save_dir']}/chains/POCO_{self.common['TAG']}_pocomc.pkl"
-            if not os.path.exists(out_file):
-                raise FileNotFoundError(f"File {out_file} does not exist.")
-            with open(out_file, "rb") as f:
-                data = pickle.load(f)
-            samples = data["samples"]
-            return samples
-        else:
-            raise ValueError("Unsupported sampler. Choose 'eryn' or 'pocomc'.")
-
-    def get_clean_chain(self, coords, ndim, temp=0):
-        """A silly function to get the clean parameter chains out from Eryn.
-        In the future it will not be needed.
-        """
-        naninds = np.logical_not(np.isnan(coords[:, temp, :, :, 0].flatten()))
-        print(np.sum(naninds))
-        samples_in = np.zeros(
-            (coords[:, temp, :, :, 0].flatten()[naninds].shape[0], ndim)
-        )  # init the chains to plot
-        # get the samples to plot
-        for d in range(ndim):
-            givenparam = coords[:, temp, :, :, d].flatten()
-            samples_in[:, d] = givenparam[
-                np.logical_not(np.isnan(givenparam))
-            ]  # Discard the NaNs, each time they change the shape of the samples_in
-        return samples_in
-
     def get_result(self, injection=None, parameter_names=None, thin=2):
         """Return the posterior as a :class:`hyperwave.Result`.
 
@@ -272,7 +273,7 @@ class LVKinference:
         print(f"> POCOMC sampling finished. Output at: {out_file}")
 
 
-class DataInference:
+class DataInference(_ErynSamplesMixin):
     """
     A simplified inference runner for data analysis using only noise priors
     supporting both Eryn and POCOMC samplers.
@@ -389,53 +390,6 @@ class DataInference:
         print("> Running Eryn MCMC...")
         sampler.run_mcmc(state, nsteps, burn=burn, progress=True, thin_by=thin)
         print(f"> Eryn sampling finished. Output at: {backend.filename}")
-
-    def get_samples(self, thin=2):
-        """Load the samples from the sampler backend."""
-        if self.sampler_name == "eryn":
-            print(
-                f"Loading samples from {self.common['save_dir']}/chains/{self.common['TAG']}_eryn.h5"
-            )
-            # Ensure the chains directory exists
-            if not os.path.exists(
-                self.common["save_dir"] + f"/chains/{self.common['TAG']}_eryn.h5"
-            ):
-                raise FileNotFoundError(
-                    f"File {self.common['save_dir']}/chains/{self.common['TAG']}_eryn.h5 does not exist."
-                )
-            backend = HDFBackend(self.common["save_dir"] + f"/chains/{self.common['TAG']}_eryn.h5")
-            samples = self.get_clean_chain(backend.get_chain(thin=thin)["model_0"], self.ndims)
-            return samples
-        elif self.sampler_name == "pocomc":
-            print(
-                f"Loading samples from {self.common['save_dir']}/chains/POCO_{self.common['TAG']}_pocomc.pkl"
-            )
-            out_file = f"{self.common['save_dir']}/chains/POCO_{self.common['TAG']}_pocomc.pkl"
-            if not os.path.exists(out_file):
-                raise FileNotFoundError(f"File {out_file} does not exist.")
-            with open(out_file, "rb") as f:
-                data = pickle.load(f)
-            samples = data["samples"]
-            return samples
-        else:
-            raise ValueError("Unsupported sampler. Choose 'eryn' or 'pocomc'.")
-
-    def get_clean_chain(self, coords, ndim, temp=0):
-        """A silly function to get the clean parameter chains out from Eryn.
-        In the future it will not be needed.
-        """
-        naninds = np.logical_not(np.isnan(coords[:, temp, :, :, 0].flatten()))
-        print(np.sum(naninds))
-        samples_in = np.zeros(
-            (coords[:, temp, :, :, 0].flatten()[naninds].shape[0], ndim)
-        )  # init the chains to plot
-        # get the samples to plot
-        for d in range(ndim):
-            givenparam = coords[:, temp, :, :, d].flatten()
-            samples_in[:, d] = givenparam[
-                np.logical_not(np.isnan(givenparam))
-            ]  # Discard the NaNs, each time they change the shape of the samples_in
-        return samples_in
 
     def _run_pocomc(self):
         """Run inference using the POCOMC sampler."""
