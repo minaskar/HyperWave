@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from ..._pending import _Pending
 from .base import WaveformBackend, normalize_intrinsic_batch
 from .lal_backend import LALWaveform
 from .template import DEFAULT_BBH_PARAMETERS, Template, component_masses
@@ -25,10 +26,15 @@ try:
         snr_from_amplitude,
     )
 except ImportError:
-    EXTRINSIC_PARAMETERS = WAVELET_PARAMETERS = None
-    WaveletTemplate = None
-    amplitude_from_snr = ellipticity_from_ecc = morlet_gabor_fd = None
-    network_optimal_snr = snr_from_amplitude = None
+    _wavelet_hint = "the 'wavelets' submodule is not shipped in this build"
+    EXTRINSIC_PARAMETERS = _Pending("EXTRINSIC_PARAMETERS", _wavelet_hint)
+    WAVELET_PARAMETERS = _Pending("WAVELET_PARAMETERS", _wavelet_hint)
+    WaveletTemplate = _Pending("WaveletTemplate", _wavelet_hint)
+    amplitude_from_snr = _Pending("amplitude_from_snr", _wavelet_hint)
+    ellipticity_from_ecc = _Pending("ellipticity_from_ecc", _wavelet_hint)
+    morlet_gabor_fd = _Pending("morlet_gabor_fd", _wavelet_hint)
+    network_optimal_snr = _Pending("network_optimal_snr", _wavelet_hint)
+    snr_from_amplitude = _Pending("snr_from_amplitude", _wavelet_hint)
 
 __all__ = [
     "Template",

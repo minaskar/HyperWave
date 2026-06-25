@@ -1,5 +1,6 @@
 """Plotting utilities for HyperWave."""
 
+from .._pending import _Pending
 from . import fd_reconstruction, td_reconstruction
 from .corners import (
     half_violin,
@@ -13,7 +14,10 @@ from .hyper import Shape
 try:
     from . import wavelet_reconstruction
 except ImportError:
-    wavelet_reconstruction = None
+    wavelet_reconstruction = _Pending(
+        "wavelet_reconstruction",
+        "plots.wavelet_reconstruction is not shipped in this build",
+    )
 
 __all__ = [
     "plot_posterior",
